@@ -1,3 +1,8 @@
+import { isPractice, combined } from '../consumer-assessments/sources';
+import {
+  deliverySelect,
+  reviewDelivery,
+} from '../consumer-assessments/delivery-review';
 import {
   BadRequestException,
   Injectable,
@@ -300,6 +305,21 @@ export class AssessmentsService {
     actorUserId: string,
   ) {
     const existingForm = await this.findFormById(id);
+    if (
+      formStatus === AssessmentFormStatus.PUBLIC &&
+      existingForm.versionLabel?.startsWith('practice-six-mobile-')
+    ) {
+      const snapshot = await this.prisma.assessmentForm.findUniqueOrThrow({
+        where: { id },
+        select: deliverySelect,
+      });
+      const review = reviewDelivery({
+        ...snapshot,
+        isActive: true,
+        formStatus: 'PUBLIC',
+      });
+      if (review.issues.length) throw new BadRequestException(review.issues);
+    }
     const now = new Date();
 
     const data: Prisma.AssessmentFormUpdateInput = {
@@ -361,12 +381,17 @@ export class AssessmentsService {
 
   async createNextVersion(id: string, actorUserId: string) {
     const existing = await this.findFormById(id);
-
+    if (existing.versionLabel === combined)
+      throw new BadRequestException(
+        'Version the individual source forms instead.',
+      );
     const form = await this.prisma.assessmentForm.create({
       data: {
         name: existing.name,
         version: existing.version + 1,
-        versionLabel: `v${existing.version + 1}`,
+        versionLabel: isPractice(existing.versionLabel)
+          ? 'practice-six-mobile-v' + (existing.version + 1)
+          : 'v' + (existing.version + 1),
         isActive: false,
         formStatus: AssessmentFormStatus.DRAFT,
         targetBankItemCount: existing.targetBankItemCount,
@@ -1686,6 +1711,8 @@ export class AssessmentsService {
       throw new NotFoundException('Item not found');
     }
 
+    if (section.domain !== item.domain)
+      throw new BadRequestException('Choose a question in the section domain.');
     if (item.status !== 'ACTIVE') {
       throw new BadRequestException(
         'Only active items can be attached to a form',

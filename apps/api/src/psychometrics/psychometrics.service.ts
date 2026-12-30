@@ -50,7 +50,10 @@ export class PsychometricsService {
     const request = await this.requestBuilder.buildForSession(sessionId);
     const response = await this.scoringClient.scoreSession(request);
 
-    return this.scorePersistence.upsertSessionScore(response);
+    return this.scorePersistence.upsertSessionScore(
+      response,
+      request.assessment.formBlueprintVersion,
+    );
   }
 
   async scoreCompletedSession(sessionId: string) {

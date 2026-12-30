@@ -2,7 +2,7 @@
 
 import { CheckCircle2, Mail, RefreshCw, XCircle } from 'lucide-react';
 import Link from 'next/link';
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 
 type VerificationState = 'idle' | 'verifying' | 'verified' | 'failed';
 
@@ -39,11 +39,14 @@ export function EmailVerificationPanel({
   );
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isResending, setIsResending] = useState(false);
+  const attemptedTokenRef = useRef<string | null>(null);
 
-  useEffect(() => {
-    if (!token) {
-      return;
-    }
+useEffect(() => {
+  if (!token || attemptedTokenRef.current === token) {
+    return;
+  }
+
+  attemptedTokenRef.current = token;
 
     const verifyEmail = async () => {
       setVerificationState('verifying');

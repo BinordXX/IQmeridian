@@ -1,6 +1,9 @@
 import {
   IsEnum,
   IsInt,
+  IsUrl,
+  ValidateIf,
+  MaxLength,
   IsOptional,
   IsPositive,
   IsString,
@@ -76,4 +79,13 @@ export class UpdateDraftItemDto {
   @IsOptional()
   @IsString()
   difficulty?: string;
+  @IsOptional()
+  @ValidateIf(
+    (_o, value: unknown) =>
+      typeof value !== 'string' || !/^graphic:[0-9a-f-]{36}$/.test(value),
+  )
+  @IsUrl({ protocols: ['https'], require_protocol: true, disallow_auth: true })
+  @MaxLength(2048)
+  imageUrl?: string;
+  @IsOptional() @IsString() @MaxLength(500) imageAlt?: string;
 }

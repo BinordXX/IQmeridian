@@ -1551,3 +1551,17 @@ model ContactMessage {
   createdAt    DateTime                  @default(now())
   updatedAt    DateTime                  @updatedAt
 }
+
+model AssessmentGraphic {
+  id          String    @id @default(uuid())
+  name        String
+  description String
+  category    String
+  width       Int
+  height      Int
+  createdBy   String
+  createdAt   DateTime  @default(now())
+  archivedAt  DateTime?
+
+  @@index([archivedAt, createdAt])
+}

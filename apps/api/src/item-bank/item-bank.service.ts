@@ -1,3 +1,4 @@
+import { graphicId } from './graphic-storage';
 import {
   BadRequestException,
   Injectable,
@@ -14,6 +15,57 @@ export class ItemBankService {
     private readonly auditService: AuditService,
   ) {}
 
+  private async validateGraphics(
+    input: { imageUrl?: string; options?: unknown },
+    previous?: { stimulus: unknown; options: unknown },
+  ) {
+    const references = (uri: unknown, options: unknown) =>
+      [
+        uri,
+        ...(Array.isArray(options)
+          ? options.map((o: unknown) =>
+              o && typeof o === 'object' && 'imageUrl' in o ? o.imageUrl : null,
+            )
+          : []),
+      ]
+        .map(graphicId)
+        .filter((id): id is string => !!id);
+    const existing = previous
+      ? references(
+          previous.stimulus &&
+            typeof previous.stimulus === 'object' &&
+            'content' in previous.stimulus
+            ? previous.stimulus.content
+            : null,
+          previous.options,
+        )
+      : [];
+    const ids = [
+      ...new Set(
+        references(input.imageUrl, input.options).filter(
+          (id) => !existing.includes(id),
+        ),
+      ),
+    ];
+    if (
+      ids.length &&
+      (await this.prisma.assessmentGraphic.count({
+        where: { id: { in: ids }, archivedAt: null },
+      })) !== ids.length
+    )
+      throw new BadRequestException('Select an available library graphic.');
+  }
+  private image(input: { imageUrl?: string; imageAlt?: string }) {
+    if (input.imageUrl === undefined) return undefined;
+    if (input.imageUrl === null) return Prisma.DbNull;
+    if (!input.imageAlt?.trim())
+      throw new BadRequestException('Provide a description for the image.');
+    return {
+      kind: 'image',
+      content: input.imageUrl,
+      altText: input.imageAlt.trim(),
+    };
+  }
   async createItem(
     input: {
       domain: AssessmentDomain;
@@ -22,9 +74,13 @@ export class ItemBankService {
       options?: unknown;
       correctAnswer?: unknown;
       difficulty?: string;
+      itemRationale?: string;
+      imageUrl?: string;
+      imageAlt?: string;
     },
     actorUserId: string,
   ) {
+    await this.validateGraphics(input);
     const item = await this.prisma.item.create({
       data: {
         domain: input.domain,
@@ -33,6 +89,9 @@ export class ItemBankService {
         options: this.toOptionalJsonValue(input.options),
         correctAnswer: this.toOptionalJsonValue(input.correctAnswer),
         difficulty: input.difficulty,
+        itemRationale: input.itemRationale,
+        stimulus: this.image(input),
+
         status: ItemStatus.DRAFT,
       },
     });
@@ -82,23 +141,33 @@ export class ItemBankService {
       options?: unknown;
       correctAnswer?: unknown;
       difficulty?: string;
+      itemRationale?: string;
+      imageUrl?: string;
+      imageAlt?: string;
     },
     actorUserId: string,
   ) {
     const existingItem = await this.getItem(id);
 
+    if (existingItem.sourceAssignmentId)
+      throw new BadRequestException(
+        'Edit assigned questions through the research workflow.',
+      );
     if (existingItem.status !== ItemStatus.DRAFT) {
       throw new BadRequestException('Only draft items can be edited');
     }
 
+    await this.validateGraphics(input, existingItem);
     const item = await this.prisma.item.update({
-      where: { id },
+      where: { id, status: ItemStatus.DRAFT, sourceAssignmentId: null },
       data: {
         prompt: input.prompt,
         itemType: input.itemType,
         options: this.toOptionalJsonValue(input.options),
         correctAnswer: this.toOptionalJsonValue(input.correctAnswer),
         difficulty: input.difficulty,
+        itemRationale: input.itemRationale,
+        stimulus: this.image(input),
       },
     });
 
@@ -120,10 +189,13 @@ export class ItemBankService {
   }
 
   async activateItem(id: string, actorUserId: string) {
-    await this.getItem(id);
-
+    const draft = await this.getItem(id);
+    if (draft.sourceAssignmentId || draft.status !== ItemStatus.DRAFT)
+      throw new BadRequestException(
+        'Only independent drafts can be activated here.',
+      );
     const item = await this.prisma.item.update({
-      where: { id },
+      where: { id, status: ItemStatus.DRAFT, sourceAssignmentId: null },
       data: { status: ItemStatus.ACTIVE },
     });
 
@@ -145,10 +217,13 @@ export class ItemBankService {
   }
 
   async retireItem(id: string, actorUserId: string) {
-    await this.getItem(id);
-
+    const existing = await this.getItem(id);
+    if (existing.formMappings.some((m) => m.status === 'ACTIVE'))
+      throw new BadRequestException(
+        'Remove active form mappings before retiring this question.',
+      );
     const item = await this.prisma.item.update({
-      where: { id },
+      where: { id, formMappings: { none: { status: 'ACTIVE' } } },
       data: { status: ItemStatus.RETIRED },
     });
 
@@ -173,6 +248,7 @@ export class ItemBankService {
     domain?: AssessmentDomain;
     status?: ItemStatus;
     formId?: string;
+    search?: string;
     page?: number;
     limit?: number;
   }) {
@@ -180,7 +256,10 @@ export class ItemBankService {
     const limit = Math.min(filters.limit ?? 25, 100);
     const skip = (page - 1) * limit;
 
-    const where = {
+    const where: Prisma.ItemWhereInput = {
+      prompt: filters.search?.trim()
+        ? { contains: filters.search.trim(), mode: 'insensitive' }
+        : undefined,
       domain: filters.domain,
       status: filters.status,
       formMappings: filters.formId
@@ -196,7 +275,7 @@ export class ItemBankService {
       this.prisma.item.count({ where }),
       this.prisma.item.findMany({
         where,
-        orderBy: { createdAt: 'desc' },
+        orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
         skip,
         take: limit,
         include: {

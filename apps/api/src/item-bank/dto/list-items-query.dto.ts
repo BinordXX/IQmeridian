@@ -14,4 +14,5 @@ export class ListItemsQueryDto extends PaginationQueryDto {
   @IsOptional()
   @IsString()
   formId?: string;
+  @IsOptional() @IsString() search?: string;
 }

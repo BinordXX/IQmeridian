@@ -27,8 +27,10 @@ export class ConsumerAssessmentsController {
 
   @Roles('PLATFORM_ADMIN', 'RESEARCHER')
   @Get('internal/consumer-assessment/default')
-  getInternalDefaultAssessment() {
-    return this.consumerAssessmentsService.getInternalDefaultAssessment();
+  getInternalDefaultAssessment(@Req() req: { user: RequestUser }) {
+    return this.consumerAssessmentsService.getInternalDefaultAssessment(
+      ['SUPER_ADMIN', 'PLATFORM_ADMIN'].includes(req.user.role),
+    );
   }
 
   @Roles('PLATFORM_ADMIN')

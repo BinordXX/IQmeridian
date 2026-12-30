@@ -1,3 +1,4 @@
+import { isPractice } from '../consumer-assessments/sources';
 import { Injectable } from '@nestjs/common';
 import {
   Prisma,
@@ -18,8 +19,11 @@ import type {
 export class PsychometricScorePersistenceService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async upsertSessionScore(response: PsychometricScoringResponse) {
-    const resultData = this.toResultData(response);
+  async upsertSessionScore(
+    response: PsychometricScoringResponse,
+    formVersion: string | null,
+  ) {
+    const resultData = this.toResultData(response, formVersion);
 
     return this.prisma.$transaction(async (tx) => {
       const existingResult = await tx.psychometricScoreResult.findUnique({
@@ -98,7 +102,10 @@ export class PsychometricScorePersistenceService {
     });
   }
 
-  private toResultData(response: PsychometricScoringResponse) {
+  private toResultData(
+    response: PsychometricScoringResponse,
+    formVersion: string | null,
+  ) {
     const overallIqScore =
       response.overall.iqScore ?? response.overall.standardScore;
 
@@ -127,16 +134,25 @@ export class PsychometricScorePersistenceService {
         scoringSignalsUsed,
       });
 
-    const leaderboardEligible = this.resolveLeaderboardEligibility({
-      response,
-      overallIqScore,
-    });
+    const practice = isPractice(formVersion);
+    const leaderboardEligible =
+      !practice &&
+      this.resolveLeaderboardEligibility({
+        response,
+        overallIqScore,
+      });
 
     const leaderboardIneligibilityReasons =
       this.resolveLeaderboardIneligibilityReasons({
         response,
         overallIqScore,
       });
+
+    if (practice) {
+      leaderboardIneligibilityReasons.push(
+        'Practice assessments are excluded from ranking.',
+      );
+    }
 
     return {
       contractVersion: response.contractVersion,
