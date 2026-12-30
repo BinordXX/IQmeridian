@@ -1,3 +1,15 @@
+import { renderGraphics } from '../item-bank/graphic-storage';
+import {
+  isPractice,
+  combined,
+  sourceIds,
+  sourceLinks,
+  splitSources,
+} from '../consumer-assessments/sources';
+import {
+  deliverySelect,
+  reviewDelivery,
+} from '../consumer-assessments/delivery-review';
 import {
   BadRequestException,
   ForbiddenException,
@@ -396,6 +408,7 @@ export class SessionsService {
   async listSessions(
     user: RequestUser,
     filters: {
+      view?: 'history' | 'attempts' | 'dashboard';
       page?: number;
       limit?: number;
       status?: SessionStatus;
@@ -430,6 +443,155 @@ export class SessionsService {
 
       where.campaign = {
         organisationId: user.organisationId,
+      };
+    }
+
+    if (filters.view === 'dashboard') {
+      if (user.role !== UserRole.CONSUMER)
+        throw new ForbiddenException('Consumer access required.');
+      const personal = {
+        userId: user.id,
+        campaignId: null,
+        invitationId: null,
+      };
+      const completed = { ...personal, status: SessionStatus.COMPLETED };
+      const scored = {
+        ...completed,
+        completedAt: { not: null },
+        psychometricScoreResult: {
+          overallIqScore: { not: null },
+          scoringStatus: { in: ['SCORED', 'PARTIAL'] },
+        },
+      } satisfies Prisma.SessionWhereInput;
+      const [total, active, latest] = await this.prisma.$transaction([
+        this.prisma.session.count({ where: completed }),
+        this.prisma.session.findFirst({
+          where: {
+            ...personal,
+            status: {
+              in: [SessionStatus.IN_PROGRESS, SessionStatus.NOT_STARTED],
+            },
+            assessmentForm: { isActive: true, formStatus: 'PUBLIC' },
+          },
+          select: { id: true },
+        }),
+        this.prisma.session.findFirst({
+          where: scored,
+          orderBy: [{ completedAt: 'desc' }, { id: 'desc' }],
+          select: {
+            completedAt: true,
+            assessmentFormId: true,
+            assessmentFormVersion: true,
+            assessmentFormVersionLabel: true,
+            scoringVersion: true,
+            psychometricScoreResult: { select: { overallIqScore: true } },
+          },
+        }),
+      ]);
+      const stats = { total, resume: !!active };
+      if (!latest) return { ...stats, result: null };
+      const {
+        assessmentFormId,
+        assessmentFormVersion,
+        assessmentFormVersionLabel,
+        scoringVersion,
+      } = latest;
+      const comparable = {
+        ...scored,
+        assessmentFormId,
+        assessmentFormVersion,
+        assessmentFormVersionLabel,
+        scoringVersion,
+      };
+      const [aggregate, recent] = await this.prisma.$transaction([
+        this.prisma.psychometricScoreResult.aggregate({
+          where: { session: comparable },
+          _max: { overallIqScore: true },
+          _avg: { overallIqScore: true },
+          _count: true,
+        }),
+        this.prisma.session.findMany({
+          where: comparable,
+          orderBy: [{ completedAt: 'desc' }, { id: 'desc' }],
+          take: 6,
+          select: {
+            completedAt: true,
+            psychometricScoreResult: { select: { overallIqScore: true } },
+          },
+        }),
+      ]);
+      return {
+        ...stats,
+        result: {
+          score: latest.psychometricScoreResult?.overallIqScore,
+          date: latest.completedAt,
+          practice: isPractice(assessmentFormVersionLabel),
+          best: aggregate._max.overallIqScore,
+          trend: recent.reverse().map((row) => ({
+            date: row.completedAt,
+            score: row.psychometricScoreResult?.overallIqScore,
+          })),
+          average: aggregate._avg.overallIqScore,
+          count: aggregate._count,
+        },
+      };
+    }
+
+    if (filters.view === 'attempts') {
+      if (user.role !== UserRole.CONSUMER) {
+        throw new ForbiddenException(
+          'Personal assessments require a consumer.',
+        );
+      }
+      const data = await this.prisma.session.findMany({
+        where: {
+          userId: user.id,
+          campaignId: null,
+          invitationId: null,
+          status: {
+            in: [SessionStatus.NOT_STARTED, SessionStatus.IN_PROGRESS],
+          },
+          assessmentForm: { isActive: true, formStatus: 'PUBLIC' },
+        },
+        orderBy: { createdAt: 'desc' },
+        select: {
+          id: true,
+          status: true,
+          assessmentFormId: true,
+          assessmentFormVersionLabel: true,
+          assessmentForm: { select: { name: true } },
+        },
+      });
+      return {
+        data: data.map(({ assessmentFormVersionLabel, ...attempt }) => ({
+          ...attempt,
+          practice: isPractice(assessmentFormVersionLabel),
+        })),
+      };
+    }
+
+    if (filters.view === 'history') {
+      // Personal history never includes answers, form snapshots or raw scores.
+      where.userId = user.id;
+      const [total, data] = await this.prisma.$transaction([
+        this.prisma.session.count({ where }),
+        this.prisma.session.findMany({
+          where,
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+          skip,
+          take: limit,
+          select: {
+            id: true,
+            status: true,
+            createdAt: true,
+            completedAt: true,
+            assessmentForm: { select: { name: true } },
+          },
+        }),
+      ]);
+      return {
+        data,
+        meta: { page, limit, total, pageCount: Math.ceil(total / limit) },
       };
     }
 
@@ -474,10 +636,6 @@ export class SessionsService {
   }
 
   private async resolveConsumerAssessmentFormId(assessmentFormId?: string) {
-    if (assessmentFormId) {
-      return assessmentFormId;
-    }
-
     const setting = await this.prisma.consumerAssessmentDefault.findUnique({
       where: {
         key: CONSUMER_DEFAULT_ASSESSMENT_KEY,
@@ -499,6 +657,10 @@ export class SessionsService {
       );
     }
 
+    if (assessmentFormId && assessmentFormId !== setting.assessmentFormId)
+      throw new BadRequestException(
+        'The available test changed. Refresh and try again.',
+      );
     return setting.assessmentFormId;
   }
 
@@ -511,6 +673,7 @@ export class SessionsService {
     );
 
     const form = await this.getUsableForm(assessmentFormId);
+    await this.checkConsumerDelivery(form.id);
 
     await this.completeTimedOutConsumerSessions(input.userId, form.id);
 
@@ -950,6 +1113,8 @@ export class SessionsService {
       throw new BadRequestException('Only not-started sessions can be started');
     }
 
+    if (!session.campaignId && !session.invitationId)
+      await this.checkConsumerDelivery(session.assessmentFormId);
     const selectedSessionItems = await this.ensureSessionItemsSelected(session);
 
     const firstSelectedSessionItem = selectedSessionItems[0];
@@ -1253,6 +1418,7 @@ export class SessionsService {
       },
     );
 
+    await renderGraphics(candidateSections.flatMap((s) => s.items));
     const currentSection =
       sections.find((section) => section.id === session.currentSectionId) ??
       sections[0];
@@ -1326,6 +1492,8 @@ export class SessionsService {
       select: {
         id: true,
         deliveryItemCount: true,
+        versionLabel: true,
+        domainBlueprint: true,
         randomizeItems: true,
         sections: {
           orderBy: {
@@ -1370,6 +1538,8 @@ export class SessionsService {
             item: {
               select: {
                 id: true,
+                domain: true,
+                formMappings: sourceLinks,
                 intendedDifficulty: true,
                 difficultyBand: true,
                 difficulty: true,
@@ -1431,6 +1601,34 @@ export class SessionsService {
 
         requestedItemCount += sectionRequestedItemCount;
 
+        if (form.versionLabel === combined) {
+          const pools = splitSources(
+            sectionMappings,
+            sourceIds(form.domainBlueprint),
+          );
+          const picks = pools.flatMap((pool, index) =>
+            this.shuffleForSession(
+              pool,
+              randomizationSeed + '-' + section.id + '-' + index,
+            ).slice(0, 1),
+          );
+          selectedMappings.push(
+            ...this.shuffleForSession(
+              picks,
+              randomizationSeed + '-' + section.id,
+            ),
+          );
+          continue;
+        }
+        if (isPractice(form.versionLabel) && form.randomizeItems) {
+          selectedMappings.push(
+            ...this.shuffleForSession(
+              sectionMappings,
+              randomizationSeed + '-' + section.id,
+            ).slice(0, sectionRequestedItemCount),
+          );
+          continue;
+        }
         selectedMappings.push(
           ...this.selectMappingsForDelivery({
             mappings: sectionMappings,
@@ -1454,7 +1652,12 @@ export class SessionsService {
       });
     }
 
-    if (form.randomizeItems) {
+    if (
+      isPractice(form.versionLabel) &&
+      selectedMappings.length !== requestedItemCount
+    )
+      throw new BadRequestException('The question pool changed. Please retry.');
+    if (form.randomizeItems && !isPractice(form.versionLabel)) {
       selectedMappings = this.shuffleForSession(
         selectedMappings,
         `${randomizationSeed}-final-order`,
@@ -1834,6 +2037,14 @@ export class SessionsService {
     }
 
     return JSON.parse(JSON.stringify(value)) as Prisma.InputJsonValue;
+  }
+  private async checkConsumerDelivery(id: string) {
+    const form = await this.prisma.assessmentForm.findUnique({
+      where: { id },
+      select: deliverySelect,
+    });
+    if (!form || reviewDelivery(form).issues.length)
+      throw new BadRequestException('This test is currently unavailable.');
   }
   private async getUsableForm(assessmentFormId: string) {
     const form = await this.prisma.assessmentForm.findUnique({

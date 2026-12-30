@@ -1,0 +1,50 @@
+{
+  "expo": {
+    "name": "IQMeridian",
+    "slug": "mobile",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/prism/icon.png",
+    "scheme": "iqmeridian",
+    "userInterfaceStyle": "automatic",
+    "ios": {
+      "icon": "./assets/prism/icon.png"
+    },
+    "android": {
+      "adaptiveIcon": {
+        "backgroundColor": "#061326",
+        "foregroundImage": "./assets/prism/adaptive.png",
+        "monochromeImage": "./assets/prism/monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false
+    },
+    "web": {
+      "output": "server",
+      "favicon": "./assets/prism/favicon.png"
+    },
+    "plugins": [
+      "expo-router",
+      [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#061326",
+          "image": "./assets/prism/splash.png",
+          "imageWidth": 200
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Choose diagrams for the IQMeridian assessment library.",
+          "cameraPermission": false,
+          "microphonePermission": false
+        }
+      ],
+      "expo-secure-store"
+    ],
+    "experiments": {
+      "typedRoutes": true,
+      "reactCompiler": true
+    }
+  }
+}

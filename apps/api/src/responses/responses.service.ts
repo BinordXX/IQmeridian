@@ -33,9 +33,7 @@ export class ResponsesService {
   async saveItemResponse(input: SaveItemResponseInput) {
     const session = await this.getSessionOrThrow(input.sessionId);
 
-    if (input.user) {
-      this.assertUserCanWriteSession(session, input.user);
-    }
+    this.assertCanWriteSession(session, input);
     this.assertSessionOpenForResponseWrite(session.status);
 
     const sessionItem = await this.prisma.sessionItem.findUnique({
@@ -58,9 +56,20 @@ export class ResponsesService {
     }
 
     const answer = this.normaliseAnswer(input.answer);
-    const now = new Date();
-
     return this.prisma.$transaction(async (tx) => {
+      // Serialize saves with finalisation and check the server clock after waiting.
+      const [locked] = await tx.$queryRaw<
+        { status: SessionStatus; sectionEndsAt: Date | null }[]
+      >`SELECT "status", "sectionEndsAt" FROM "Session" WHERE "id" = ${input.sessionId} FOR UPDATE`;
+      const now = new Date();
+      if (
+        locked?.status !== SessionStatus.IN_PROGRESS ||
+        (locked.sectionEndsAt && locked.sectionEndsAt <= now)
+      ) {
+        throw new BadRequestException(
+          'The assessment is not open for answers.',
+        );
+      }
       const response = await tx.response.upsert({
         where: {
           sessionId_itemId: {

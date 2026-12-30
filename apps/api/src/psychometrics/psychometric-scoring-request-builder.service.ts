@@ -1,3 +1,4 @@
+import { isPractice } from '../consumer-assessments/sources';
 import {
   BadRequestException,
   Injectable,
@@ -52,13 +53,11 @@ export class PsychometricScoringRequestBuilderService {
       );
     }
 
-    const mappings = session.assessmentForm.items
-      .filter((mapping) => mapping.status === 'ACTIVE')
-      .sort((left, right) => left.orderIndex - right.orderIndex);
+    const mappings = session.selectedItems;
 
     if (mappings.length === 0) {
       throw new BadRequestException(
-        'The session assessment form does not contain active mapped items.',
+        'The session has no recorded question selection.',
       );
     }
 
@@ -127,19 +126,15 @@ export class PsychometricScoringRequestBuilderService {
             organisationId: true,
           },
         },
-        assessmentForm: {
+        assessmentForm: { include: { sections: true } },
+        selectedItems: {
+          orderBy: { position: 'asc' },
           include: {
-            sections: true,
-            items: {
+            item: {
               include: {
-                section: true,
-                item: {
-                  include: {
-                    psychometricMetrics: {
-                      orderBy: { createdAt: 'desc' },
-                      take: 1,
-                    },
-                  },
+                psychometricMetrics: {
+                  orderBy: { createdAt: 'desc' },
+                  take: 1,
                 },
               },
             },
@@ -166,15 +161,15 @@ export class PsychometricScoringRequestBuilderService {
   }): PsychometricAssessmentContext {
     const domainCounts = new Map<string, number>();
 
-    for (const mapping of session.assessmentForm.items) {
-      if (mapping.status !== 'ACTIVE') {
-        continue;
-      }
-
+    for (const mapping of session.selectedItems) {
       const domain = String(mapping.item.domain);
       domainCounts.set(domain, (domainCounts.get(domain) ?? 0) + 1);
     }
 
+    // Practice uses one shared deadline, with no per-domain timer.
+    const sharedPracticeDeadline = isPractice(
+      session.assessmentFormVersionLabel ?? session.assessmentForm.versionLabel,
+    );
     const sectionDurationByDomain = new Map<string, number>();
 
     for (const section of session.assessmentForm.sections) {
@@ -189,18 +184,25 @@ export class PsychometricScoringRequestBuilderService {
       assessmentFormId: session.assessmentForm.id,
       assessmentFormName: session.assessmentForm.name,
       assessmentVersion: String(session.assessmentForm.version),
-      formBlueprintVersion: session.assessmentForm.versionLabel,
+      formBlueprintVersion:
+        session.assessmentFormVersionLabel ??
+        session.assessmentForm.versionLabel,
       totalPresentedItems: presentedItemCount,
-      expectedDurationSeconds:
-        session.assessmentForm.sections.reduce(
-          (sum, section) => sum + section.timeLimitSec,
-          0,
-        ) || null,
+      expectedDurationSeconds: sharedPracticeDeadline
+        ? (session.assessmentForm.sections.find(
+            (section) => section.id === session.currentSectionId,
+          )?.timeLimitSec ?? null)
+        : session.assessmentForm.sections.reduce(
+            (sum, section) => sum + section.timeLimitSec,
+            0,
+          ) || null,
       domains: [...domainCounts.entries()].map(([domain, count]) => ({
         domain,
         label: this.humaniseLabel(domain),
         expectedItemCount: count,
-        expectedDurationSeconds: sectionDurationByDomain.get(domain) ?? null,
+        expectedDurationSeconds: sharedPracticeDeadline
+          ? null
+          : (sectionDurationByDomain.get(domain) ?? null),
       })),
     };
   }
@@ -209,7 +211,7 @@ export class PsychometricScoringRequestBuilderService {
     mapping,
     sequenceIndex,
   }: {
-    mapping: LoadedSession['assessmentForm']['items'][number];
+    mapping: LoadedSession['selectedItems'][number];
     sequenceIndex: number;
   }): PsychometricPresentedItem {
     const latestMetric = mapping.item.psychometricMetrics[0];

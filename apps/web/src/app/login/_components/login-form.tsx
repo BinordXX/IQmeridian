@@ -175,7 +175,14 @@ export function LoginForm({ callbackUrl }: LoginFormProps) {
             </button>
           </span>
         </label>
-
+<div className="flex justify-end">
+  <Link
+    href="/forgot-password"
+    className="text-sm font-semibold text-cyan-300 transition hover:text-cyan-200 hover:underline"
+  >
+    Forgot password?
+  </Link>
+</div>
         <div aria-live="polite">
           {error ? (
             <div className="flex gap-3 rounded-2xl border border-red-400/20 bg-red-500/10 px-4 py-3 text-sm leading-6 text-red-100">
