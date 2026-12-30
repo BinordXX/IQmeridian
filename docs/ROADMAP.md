@@ -1,5 +1,9 @@
 # IQMeridian Web and Mobile roadmap
 
+## Integration checks, 2026-12-30
+
+Verify the feature branch on GitHub Actions with Node 24 before merging. Include the workspace typecheck for API test files alongside the separate mobile TypeScript check.
+
 ## Visual authoring, 2026-12-30
 
 Private uploads and illustrated patterns are integrated for mobile administrators. Verify device selection, screen-reader descriptions, image size and session resume on Android, iPhone and web. Before release review distractors and difficulty independently, verify object backup and recovery, monitor unattached objects after interrupted uploads and validate concurrent delivery under load. Next implement safe replacement of questions used by active forms and exposure reporting.

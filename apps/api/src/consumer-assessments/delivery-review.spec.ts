@@ -39,14 +39,18 @@ it('uses section quotas and one shared start clock', () => {
     durationSeconds: 600,
     questionCount: 2,
   });
-  f.sections[1].timeLimitSec = 900;
+  const secondSection = f.sections[1];
+  if (!secondSection) throw new Error('Expected a second test section');
+  secondSection.timeLimitSec = 900;
   f.randomizeItems = true;
   expect(reviewDelivery(f).durationSeconds).toBeNull();
 });
 it('reports inactive items, duplicate mappings, missing assignments and shortages', () => {
   const f = example();
-  f.items[0].item.status = 'RETIRED';
-  f.items.push({ ...f.items[1], sectionId: null });
+  const [first, second] = f.items;
+  if (!first || !second) throw new Error('Expected two test items');
+  first.item.status = 'RETIRED';
+  f.items.push({ ...second, sectionId: null });
   expect(reviewDelivery(f).issues).toHaveLength(3);
 });
 it('allows a rotating scoring pool with global quotas', () => {

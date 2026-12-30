@@ -1,5 +1,9 @@
 # IQMeridian development status
 
+## CI type checking, 2026-12-30
+
+The delivery review spec in 2e4878c indexed arrays without narrowing missing entries. Added explicit fixture checks. Root typecheck passed for API and web, along with all five delivery review tests. The API build excludes specs. Use the root typecheck before pushing.
+
 ## Private assessment graphics, 2026-12-30
 
 Mobile Tests now offers a graphics library and four visual question types with 12 variants each. Creation saves five private assets and opens an editable question. Saving, activation and assignment stay separate. Uploads accept still JPEG, PNG and WebP images up to 5 MB and 25 megapixels. The API re-encodes to WebP and limits output to 250,000 bytes. Candidate delivery resolves only selected graphics and archived references remain readable. No questions were published or changed.
